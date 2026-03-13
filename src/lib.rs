@@ -61,7 +61,7 @@ pub enum Error {
     EraseFailed,
 }
 
-pub struct Stm32<'a, I2c: Write + Read, DelayMs> {
+pub struct Stm32<'a, I2c: HalI2c, DelayMs> {
     dev: MaybeOwned<'a, I2c>,
     delay: MaybeOwned<'a, DelayMs>,
     config: Config,
@@ -77,7 +77,7 @@ pub struct Progress {
 impl<E, I2c> Stm32<'static, I2c, StdDelay>
 where
     E: core::fmt::Debug,
-    I2c: Write<Error = E> + Read<Error = E>,
+    I2c: HalI2c<Error = E>,
 {
     pub fn new(dev: I2c, config: Config) -> Stm32<'static, I2c, StdDelay> {
         Self {
@@ -92,7 +92,7 @@ where
 impl<'a, E, I2c> Stm32<'a, I2c, StdDelay>
 where
     E: core::fmt::Debug,
-    I2c: Write<Error = E> + Read<Error = E>,
+    I2c: HalI2c<Error = E>,
 {
     /// Construct a new instance where we only borrow the I2C implementation.
     /// This is useful if you have other things on the I2C bus that want to
@@ -109,8 +109,8 @@ where
 impl<E, I2c, Delay> Stm32<'static, I2c, Delay>
 where
     E: core::fmt::Debug,
-    I2c: Write<Error = E> + Read<Error = E>,
-    Delay: embedded_hal::blocking::delay::DelayMs<u32>,
+    I2c: HalI2c<Error = E>,
+    Delay: embedded_hal::delay::DelayNs,
 {
     /// Constructs a new instance with a custom delay implementation.
     pub fn new_with_delay(dev: I2c, delay: Delay, config: Config) -> Stm32<'static, I2c, Delay> {
@@ -125,8 +125,8 @@ where
 impl<'a, E, I2c, Delay> Stm32<'a, I2c, Delay>
 where
     E: core::fmt::Debug,
-    I2c: Write<Error = E> + Read<Error = E>,
-    Delay: embedded_hal::blocking::delay::DelayMs<u32>,
+    I2c: HalI2c<Error = E>,
+    Delay: embedded_hal::delay::DelayNs,
 {
     /// Borrows both the I2C implementation and a custom delay.
     pub fn borrowed_with_delay(
@@ -363,9 +363,9 @@ impl<'a, T> DerefMut for MaybeOwned<'a, T> {
 pub struct StdDelay;
 
 #[cfg(feature = "std")]
-impl embedded_hal::blocking::delay::DelayMs<u32> for StdDelay {
-    fn delay_ms(&mut self, ms: u32) {
-        std::thread::sleep(std::time::Duration::from_millis(ms.into()));
+impl embedded_hal::delay::DelayNs for StdDelay {
+    fn delay_ns(&mut self, ns: u32) {
+        std::thread::sleep(std::time::Duration::from_nanos(ns.into()));
     }
 }
 
@@ -421,7 +421,7 @@ fn log_error<E: core::fmt::Debug>(_error: &E) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use embedded_hal_mock::i2c;
+    use embedded_hal_mock::eh1::i2c;
 
     const I2C_ADDRESS: u8 = 0x51;
     const CONFIG: Config = Config::i2c_address(I2C_ADDRESS);
@@ -439,8 +439,8 @@ mod tests {
 
     struct Delay;
 
-    impl embedded_hal::blocking::delay::DelayMs<u32> for Delay {
-        fn delay_ms(&mut self, _ms: u32) {}
+    impl embedded_hal::delay::DelayNs for Delay {
+        fn delay_ns(&mut self, _ns: u32) {}
     }
 
     #[test]
