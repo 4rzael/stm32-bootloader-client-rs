@@ -9,8 +9,9 @@
 
 use core::ops::Deref;
 use core::ops::DerefMut;
-use embedded_hal::blocking::i2c::Read;
-use embedded_hal::blocking::i2c::Write;
+use core::time::Duration;
+use embedded_hal::i2c::I2c as HalI2c;
+use std::time::Instant;
 
 const BOOTLOADER_ACK: u8 = 0x79;
 const BOOTLOADER_NACK: u8 = 0x1f;
@@ -29,6 +30,9 @@ pub struct Config {
     /// Search the datasheet for your specific STM32 for "mass erase time". If
     /// in doubt, round up.
     pub mass_erase_max_ms: u32,
+
+    /// Whether to use non-clock-stretching variant of commands
+    pub no_stretch: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -39,12 +43,14 @@ enum Command {
     ReadMemory = 0x11,
     Go = 0x21,
     WriteMemory = 0x31,
+    NoStretchWriteMemory = 0x32,
     Erase = 0x44,
 }
 
 const SPECIAL_ERASE_ALL: [u8; 2] = [0xff, 0xff];
 
 pub const MAX_READ_WRITE_SIZE: usize = 128;
+const NO_STRETCH_WRITE_TIMEOUT_MS: u64 = 100;
 
 type Result<T, E = Error> = core::result::Result<T, E>;
 
@@ -170,6 +176,13 @@ where
 
     /// Writes `data` at `address`. Maximum write size is 256 bytes.
     pub fn write_memory(&mut self, address: u32, data: &[u8]) -> Result<()> {
+        match self.config.no_stretch {
+            true => self.write_memory_without_stretch(address, data),
+            false => self.write_memory_with_stretch(address, data),
+        }
+    }
+
+    fn write_memory_with_stretch(&mut self, address: u32, data: &[u8]) -> Result<()> {
         if data.len() > MAX_READ_WRITE_SIZE {
             return Err(Error::InvalidArgument);
         }
@@ -183,6 +196,31 @@ where
         self.write(&buffer[..data.len() + 2])?;
 
         self.get_ack_for_command(Command::WriteMemory)
+    }
+
+    fn write_memory_without_stretch(&mut self, address: u32, data: &[u8]) -> Result<()> {
+        if data.len() > MAX_READ_WRITE_SIZE {
+            return Err(Error::InvalidArgument);
+        }
+        self.send_command(Command::NoStretchWriteMemory)?;
+        self.send_address(address)?;
+
+        let mut buffer = [0u8; MAX_READ_WRITE_SIZE + 2];
+        buffer[0] = (data.len() - 1) as u8;
+        buffer[1..1 + data.len()].copy_from_slice(data);
+        buffer[1 + data.len()] = checksum(&buffer[0..1 + data.len()]);
+        self.write(&buffer[..data.len() + 2])?;
+
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(NO_STRETCH_WRITE_TIMEOUT_MS) {
+            match self.get_ack_for_command(Command::NoStretchWriteMemory) {
+                Ok(_) => return Ok(()),
+                Err(Error::Busy) => {}
+                Err(e) => return Err(e),
+            }
+            self.delay.delay_ms(1);
+        }
+        Err(Error::Busy)
     }
 
     /// Writes `bytes` to `address`, calling `progress_cb` after each block.
@@ -400,6 +438,7 @@ impl Config {
             // A moderately conservative default. stm32g071 has 40.1ms.
             // stm32l452 has 24.59ms
             mass_erase_max_ms: 200,
+            no_stretch: false,
         }
     }
 }
