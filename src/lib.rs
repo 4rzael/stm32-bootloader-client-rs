@@ -243,6 +243,7 @@ where
                 bytes_complete: complete,
                 bytes_total: bytes.len(),
             });
+            self.delay.delay_ms(10);
         }
         Ok(())
     }
@@ -271,6 +272,7 @@ where
                 bytes_complete: complete,
                 bytes_total: bytes.len(),
             });
+            self.delay.delay_ms(10);
         }
         Ok(())
     }
