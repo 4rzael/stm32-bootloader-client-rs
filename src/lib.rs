@@ -45,6 +45,7 @@ enum Command {
     WriteMemory = 0x31,
     NoStretchWriteMemory = 0x32,
     Erase = 0x44,
+    NoStretchErase = 0x45,
 }
 
 const SPECIAL_ERASE_ALL: [u8; 2] = [0xff, 0xff];
@@ -274,8 +275,14 @@ where
         Ok(())
     }
 
-    /// Erase the flash of the STM32.
     pub fn erase_flash(&mut self) -> Result<()> {
+        match self.config.no_stretch {
+            true => self.erase_flash_without_stretch(),
+            false => self.erase_flash_with_stretch(),
+        }
+    }
+    /// Erase the flash of the STM32.
+    pub fn erase_flash_with_stretch(&mut self) -> Result<()> {
         self.send_command(Command::Erase)?;
         let mut buffer = [0u8; 3];
         buffer[0..2].copy_from_slice(&SPECIAL_ERASE_ALL);
@@ -284,7 +291,16 @@ where
         self.delay.delay_ms(self.config.mass_erase_max_ms);
         self.get_ack().map_err(|_| Error::EraseFailed)
     }
-
+    /// Erase the flash of the STM32.
+    pub fn erase_flash_without_stretch(&mut self) -> Result<()> {
+        self.send_command(Command::NoStretchErase)?;
+        let mut buffer = [0u8; 3];
+        buffer[0..2].copy_from_slice(&SPECIAL_ERASE_ALL);
+        buffer[2] = checksum(&buffer[..2]);
+        self.write(&buffer)?;
+        self.delay.delay_ms(self.config.mass_erase_max_ms);
+        self.get_ack()
+    }
     /// Returns the version number of the bootloader.
     pub fn get_bootloader_version(&mut self) -> Result<u8> {
         self.send_command(Command::GetVersion)?;
